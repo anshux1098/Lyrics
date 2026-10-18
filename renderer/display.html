@@ -61,6 +61,25 @@
 
   .fade-in { opacity: 1; }
   .fade-out { opacity: 0; }
+
+  .connection-indicator {
+    position: fixed;
+    top: 2vh;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 1.4vh;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.35);
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    pointer-events: none;
+  }
+
+  .connection-indicator.visible { opacity: 1; }
+  .connection-indicator.stale { color: rgba(255, 190, 80, 0.85); }
+  .connection-indicator.reconnecting { color: rgba(255, 255, 255, 0.55); }
+  .connection-indicator.waiting { color: rgba(255, 255, 255, 0.3); }
 </style>
 </head>
 <body>
@@ -70,40 +89,33 @@
     <div class="next-line" id="next"></div>
   </div>
   <div class="status-line" id="status">waiting...</div>
+  <div class="connection-indicator" id="indicator"></div>
 
+<script src="config.js"></script>
+<script src="connection.js"></script>
 <script>
   const prevEl = document.getElementById('prev');
   const currentEl = document.getElementById('current');
   const nextEl = document.getElementById('next');
   const statusEl = document.getElementById('status');
+  const indicatorEl = document.getElementById('indicator');
 
-  let ws = null;
-  let reconnectTimer = null;
+  const config = window.LyricShConfig || { wsUrl: 'ws://127.0.0.1:5006', staleAfter: 6000 };
+  const STALE_AFTER = config.staleAfter || 6000;
+  const RECONNECT_GRACE_MS = 2000;
 
-  function connect() {
-    ws = new WebSocket('ws://localhost:5006');
+  const INACTIVE_STATUSES = ['waiting', 'stale', 'unavailable', 'stopped'];
 
-    ws.onopen = () => {
-      statusEl.textContent = 'connected';
-    };
+  let lastMessageAt = 0;
+  let graceTimer = null;
 
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        updateDisplay(data);
-      } catch (e) {
-        console.error('Parse error:', e);
-      }
-    };
-
-    ws.onclose = () => {
-      statusEl.textContent = 'reconnecting...';
-      reconnectTimer = setTimeout(connect, 2000);
-    };
-
-    ws.onerror = () => {
-      statusEl.textContent = 'error';
-    };
+  function setIndicator(text, kind) {
+    indicatorEl.textContent = text || '';
+    indicatorEl.classList.toggle('visible', !!text);
+    indicatorEl.classList.remove('stale', 'reconnecting', 'waiting');
+    if (text && kind) {
+      indicatorEl.classList.add(kind);
+    }
   }
 
   function fadeUpdate(el, text) {
@@ -117,19 +129,106 @@
     }, 300);
   }
 
-  function updateDisplay(data) {
-    fadeUpdate(prevEl, data.prev || '');
-    fadeUpdate(currentEl, data.current || '');
-    fadeUpdate(nextEl, data.next || '');
+  function fadeOutLyrics() {
+    fadeUpdate(prevEl, '');
+    fadeUpdate(currentEl, '');
+    fadeUpdate(nextEl, '');
+  }
 
-    if (data.state === 0) {
-      statusEl.textContent = (data.artist || '') + ' - ' + (data.title || '') + ' (paused)';
-    } else {
-      statusEl.textContent = (data.artist || '') + ' - ' + (data.title || '');
+  function updateMeta(data) {
+    let label = (data.artist || '') + ' - ' + (data.title || '');
+    if (data.state === 2) label += ' (paused)';
+    statusEl.textContent = label;
+  }
+
+  function clearGrace() {
+    if (graceTimer) {
+      clearTimeout(graceTimer);
+      graceTimer = null;
     }
   }
 
-  connect();
+  function applyPayload(data) {
+    const status = data.status || (data.state === 0 ? 'stopped' : 'ok');
+    const fresh = data.source_fresh !== false;
+
+    if (!fresh || INACTIVE_STATUSES.includes(status)) {
+      fadeOutLyrics();
+      if (status === 'waiting') {
+        setIndicator('waiting', 'waiting');
+      } else if (status === 'unavailable') {
+        setIndicator('source unavailable', 'stale');
+      } else if (status === 'stopped') {
+        setIndicator('stopped', 'waiting');
+      } else {
+        setIndicator('stale', 'stale');
+      }
+      updateMeta(data);
+      return;
+    }
+
+    if (status === 'fetching') {
+      setIndicator('...', 'waiting');
+      updateMeta(data);
+      return;
+    }
+
+    if (status === 'instrumental' || status === 'no_lyrics') {
+      const placeholder =
+        data.current || (status === 'instrumental' ? '\u266a instrumental \u266a' : 'no lyrics');
+      fadeUpdate(prevEl, '');
+      fadeUpdate(currentEl, placeholder);
+      fadeUpdate(nextEl, '');
+      setIndicator('', '');
+      updateMeta(data);
+      return;
+    }
+
+    fadeUpdate(prevEl, data.prev || '');
+    fadeUpdate(currentEl, data.current || '');
+    fadeUpdate(nextEl, data.next || '');
+    setIndicator('', '');
+    updateMeta(data);
+  }
+
+  const connection = new LyricShConnection(config.wsUrl, {
+    staleAfter: STALE_AFTER,
+    onStatus: (state, payload) => {
+      document.body.dataset.connectionState = state;
+
+      if (state === 'connecting') {
+        setIndicator('connecting', 'waiting');
+      } else if (state === 'reconnecting') {
+        setIndicator('reconnecting', 'reconnecting');
+        clearGrace();
+        graceTimer = setTimeout(fadeOutLyrics, RECONNECT_GRACE_MS);
+      } else if (state === 'stale') {
+        const sourceStatus = payload && payload.status;
+        if (!INACTIVE_STATUSES.includes(sourceStatus)) {
+          setIndicator('stale', 'stale');
+          fadeOutLyrics();
+        }
+      } else if (state === 'live') {
+        setIndicator('', '');
+        clearGrace();
+      }
+    },
+    onMessage: (payload) => {
+      lastMessageAt = Date.now();
+      clearGrace();
+      applyPayload(payload);
+    }
+  });
+
+  setInterval(() => {
+    if (connection.getState() === 'live' && lastMessageAt && Date.now() - lastMessageAt > STALE_AFTER) {
+      document.body.dataset.connectionState = 'stale';
+      setIndicator('stale', 'stale');
+      fadeOutLyrics();
+    }
+  }, 1000);
+
+  connection.start();
 </script>
 </body>
 </html>
