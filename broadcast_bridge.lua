@@ -1,3 +1,15 @@
+-- ============================================================================
+-- DEPRECATED / REFERENCE ONLY -- do not deploy this file.
+-- ============================================================================
+-- This standalone snippet is kept only as historical reference. The active
+-- publisher is MinimalLyrics/@Resources/Scripts/Lyrics.lua, which resolves the
+-- broadcast path from the environment (LYRICSH_BROADCAST_FILE), writes the
+-- schema v1 payload (schema_version, sequence, updated_at, status, ...),
+-- publishes a 2 s heartbeat, and writes atomically via a .tmp file.
+--
+-- The hardcoded path and the paste-into-setLyrics instructions below are
+-- obsolete; see docs/broadcast-protocol.md for the current contract.
+-- ============================================================================
 -- UDP Broadcast Bridge for MinimalLyrics
 -- Writes current lyric state to a JSON file that the Python sidecar reads.
 -- Add this to your existing Lyrics.lua
