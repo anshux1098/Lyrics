@@ -8,6 +8,10 @@ The module is importable without pygame so the :class:`ReceiverState` machine
 can be unit tested on machines that have no display. pygame is imported and
 initialised lazily inside :func:`main`.
 
+Deployment: the Pi does not need the repo checkout. Copy ``pi_receiver.py`` and
+``lyricsh_state.py`` (the shared protocol module it imports) into the same
+directory on the Pi and run ``python3 pi_receiver.py`` from there.
+
 Usage: python3 pi_receiver.py [--host 0.0.0.0] [--port 5005]
 Requires: sudo apt install python3-pygame
 """
