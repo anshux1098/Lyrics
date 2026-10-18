@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+.env
+.env.*
+.pytest_cache/
+.coverage
+htmlcov/
+node_modules/
+FetchResult_*.json
+lyricsh_broadcast.json
+*.bak
+backups/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Local lyric cache: keep only the sample fixture
+MinimalLyrics/@Resources/Lyrics/*.lrc
+!MinimalLyrics/@Resources/Lyrics/Sample Artist - Sample Title.lrc
+Lyrics/@Resources/lyrics/*.lrc
+!Lyrics/@Resources/lyrics/Sample Artist - Sample Title.lrc
