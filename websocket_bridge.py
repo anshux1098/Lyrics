@@ -6,7 +6,7 @@ validated, freshness-enriched payloads to connected WebSocket clients. The
 browser renderer connects here to receive lyric updates in real time.
 
 The module is importable without side effects; servers only start when
-``BridgeServer.start``/``run``/``main`` is invoked.
+``main``/``BridgeServer.start`` is invoked.
 
 Usage: python websocket_bridge.py [--host 0.0.0.0] [--port 5006]
 Requires: pip install websockets
@@ -32,6 +32,7 @@ from lyricsh_state import (
     default_broadcast_path,
     enrich,
     load_broadcast,
+    stale_payload,
     waiting_payload,
 )
 
@@ -44,11 +45,32 @@ DEFAULT_HEARTBEAT_INTERVAL = 2.0
 LOG_ERROR_THROTTLE = 30.0
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return default
+
+
 def parse_args(argv=None) -> argparse.Namespace:
     """Parse command-line arguments.
 
     Environment variables provide the base defaults; explicit flags override
     them. ``--file``/``--poll`` are accepted as aliases for the longer names.
+    Malformed numeric environment values fall back to the defaults.
     """
     parser = argparse.ArgumentParser(
         prog="websocket_bridge",
@@ -100,30 +122,102 @@ def parse_args(argv=None) -> argparse.Namespace:
 
     args = parser.parse_args(argv)
 
-    host_env = os.environ.get("LYRICSH_WS_HOST")
-    port_env = os.environ.get("LYRICSH_WS_PORT")
-    file_env = os.environ.get("LYRICSH_BROADCAST_FILE")
-    stale_env = os.environ.get("LYRICSH_STALE_AFTER")
-    poll_env = os.environ.get("LYRICSH_POLL_INTERVAL")
-
     if args.host is None:
-        args.host = host_env if host_env else DEFAULT_HOST
+        args.host = os.environ.get("LYRICSH_WS_HOST") or DEFAULT_HOST
     if args.port is None:
-        args.port = int(port_env) if port_env else DEFAULT_PORT
+        args.port = _env_int("LYRICSH_WS_PORT", DEFAULT_PORT)
     if args.broadcast_file is None:
-        args.broadcast_file = file_env if file_env else None
+        args.broadcast_file = os.environ.get("LYRICSH_BROADCAST_FILE") or None
     if args.stale_after is None:
-        args.stale_after = float(stale_env) if stale_env else DEFAULT_STALE_AFTER
+        args.stale_after = _env_float("LYRICSH_STALE_AFTER", DEFAULT_STALE_AFTER)
     if args.poll_interval is None:
-        args.poll_interval = float(poll_env) if poll_env else DEFAULT_POLL_INTERVAL
+        args.poll_interval = _env_float("LYRICSH_POLL_INTERVAL", DEFAULT_POLL_INTERVAL)
     if args.heartbeat is None:
         args.heartbeat = DEFAULT_HEARTBEAT_INTERVAL
 
     return args
 
 
+class Bridge:
+    """Core state machine: read the broadcast file and decide what to send.
+
+    Pure and synchronous so it can be driven deterministically from tests with
+    a fake ``wall_clock``. ``scan`` returns the payloads that should be sent;
+    ``initial_message`` returns the payload for a newly connected client.
+    """
+
+    def __init__(
+        self,
+        source: Path,
+        *,
+        stale_after: float = DEFAULT_STALE_AFTER,
+        poll_interval: float = DEFAULT_POLL_INTERVAL,
+        wall_clock=time.time,
+    ) -> None:
+        self.source = Path(source)
+        self.stale_after = stale_after
+        self.poll_interval = poll_interval
+        self.wall_clock = wall_clock
+
+        self.last_valid: Optional[dict] = None
+        self.last_valid_mtime: Optional[float] = None
+        self.last_load_error: Optional[str] = None
+
+        self._last_signature = None
+
+    def _desired_message(self, now: float) -> dict:
+        """Current payload derived from ``last_valid`` and freshness at ``now``."""
+        fresh, age_ms = compute_freshness(self.last_valid_mtime, now, self.stale_after)
+        if fresh:
+            return enrich(self.last_valid, source_fresh=True, source_age_ms=age_ms)
+        message = stale_payload(self.last_valid)
+        message["source_age_ms"] = age_ms
+        return message
+
+    def initial_message(self) -> dict:
+        """Payload for a newly connected client.
+
+        No valid data yet -> waiting payload. Stale source -> stale payload.
+        Otherwise -> the enriched current state.
+        """
+        if self.last_valid is None:
+            return waiting_payload()
+        return self._desired_message(self.wall_clock())
+
+    def scan(self, now: Optional[float] = None) -> list:
+        """Read the file once and return the payloads to broadcast.
+
+        Valid data updates ``last_valid``/mtime and emits an enriched payload on
+        content change. Missing/malformed/permission errors leave the retained
+        valid state untouched. Crossing the stale threshold emits one stale
+        payload; returning valid data emits a fresh payload immediately, even if
+        the raw content is unchanged.
+        """
+        if now is None:
+            now = self.wall_clock()
+
+        result = load_broadcast(self.source)
+        if result.ok:
+            self.last_valid = result.payload
+            self.last_valid_mtime = result.mtime
+            self.last_load_error = None
+        else:
+            self.last_load_error = result.reason
+
+        if self.last_valid is None:
+            return []
+
+        fresh, _age_ms = compute_freshness(self.last_valid_mtime, now, self.stale_after)
+        signature = (json.dumps(self.last_valid, sort_keys=True), fresh)
+        if signature == self._last_signature:
+            return []
+
+        self._last_signature = signature
+        return [self._desired_message(now)]
+
+
 class BridgeServer:
-    """Poll a broadcast file and broadcast validated state to WS clients."""
+    """Networking wrapper that drives a :class:`Bridge` and serves clients."""
 
     def __init__(
         self,
@@ -136,25 +230,28 @@ class BridgeServer:
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL,
         wall_clock=time.time,
         logger: Optional[logging.Logger] = None,
+        bridge: Optional[Bridge] = None,
     ) -> None:
         self.host = host
         self.port = port
-        self.broadcast_file = (
-            Path(broadcast_file) if broadcast_file is not None else default_broadcast_path()
-        )
-        self.stale_after = stale_after
-        self.poll_interval = poll_interval
+        if bridge is not None:
+            self.bridge = bridge
+        else:
+            source = (
+                Path(broadcast_file)
+                if broadcast_file is not None
+                else default_broadcast_path()
+            )
+            self.bridge = Bridge(
+                source,
+                stale_after=stale_after,
+                poll_interval=poll_interval,
+                wall_clock=wall_clock,
+            )
         self.heartbeat_interval = heartbeat_interval
-        self.wall_clock = wall_clock
         self.logger = logger or logging.getLogger(__name__)
 
         self.clients: set = set()
-        self.last_valid: Optional[dict] = None
-        self.last_valid_mtime: Optional[float] = None
-
-        self._last_signature: Optional[str] = None
-        self._last_error_reason: Optional[str] = None
-        self._last_error_time = 0.0
         self._send_errors: set = set()
 
         self._server = None
@@ -162,46 +259,19 @@ class BridgeServer:
         self._heartbeat_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
 
-    # -- state -----------------------------------------------------------
-    def current_state(self, now: Optional[float] = None) -> dict:
-        """Return the payload a client should currently receive.
+        self._last_error_reason: Optional[str] = None
+        self._last_error_time = 0.0
 
-        With no valid payload yet this is the waiting payload. Otherwise it is
-        the last valid payload enriched with freshness computed from the last
-        valid mtime at ``now`` (even when the source is stale).
-        """
-        if self.last_valid is None:
-            return waiting_payload()
-        if now is None:
-            now = self.wall_clock()
-        fresh, age_ms = compute_freshness(self.last_valid_mtime, now, self.stale_after)
-        return enrich(self.last_valid, source_fresh=fresh, source_age_ms=age_ms)
+    @property
+    def last_valid(self) -> Optional[dict]:
+        return self.bridge.last_valid
 
-    # Backwards-compatible alias for the documented initial message.
+    @property
+    def last_valid_mtime(self) -> Optional[float]:
+        return self.bridge.last_valid_mtime
+
     def initial_message(self) -> dict:
-        return self.current_state()
-
-    async def poll_once(self, now: Optional[float] = None) -> bool:
-        """Load the broadcast file once and broadcast changes.
-
-        Returns True when a valid payload was loaded (retaining it as
-        ``last_valid``), False otherwise. Invalid/missing files never disturb
-        the retained valid payload.
-        """
-        result = load_broadcast(self.broadcast_file)
-        if not result.ok:
-            self._log_load_error(result.reason)
-            return False
-
-        signature = json.dumps(result.payload, sort_keys=True)
-        changed = signature != self._last_signature
-        self.last_valid = result.payload
-        self.last_valid_mtime = result.mtime
-        self._last_signature = signature
-
-        if changed:
-            await self._broadcast(self.current_state(now))
-        return True
+        return self.bridge.initial_message()
 
     async def _broadcast(self, message: dict) -> None:
         if not self.clients:
@@ -214,31 +284,38 @@ class BridgeServer:
                 if client not in self._send_errors:
                     self.logger.warning("client send failed; dropping client: %r", exc)
                     self._send_errors.add(client)
-                self.clients.discard(client)
+                self._remove_client(client)
 
-    # -- loops -----------------------------------------------------------
+    def _remove_client(self, client) -> None:
+        self.clients.discard(client)
+        self._send_errors.discard(client)
+
     async def _poll_loop(self) -> None:
         while True:
             try:
-                await self.poll_once()
+                messages = self.bridge.scan()
+                if self.bridge.last_load_error:
+                    self._log_load_error(self.bridge.last_load_error)
+                for message in messages:
+                    await self._broadcast(message)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 self.logger.exception("unexpected error while polling broadcast file")
-            await asyncio.sleep(self.poll_interval)
+            await asyncio.sleep(self.bridge.poll_interval)
 
     async def _heartbeat_loop(self) -> None:
         while True:
             await asyncio.sleep(self.heartbeat_interval)
-            if not self.clients or self.last_valid is None:
+            if not self.clients or self.bridge.last_valid is None:
                 continue
-            await self._broadcast(self.current_state())
+            await self._broadcast(self.bridge.initial_message())
 
-    async def _handler(self, websocket) -> None:
+    async def handle_connection(self, websocket) -> None:
         self.clients.add(websocket)
         self.logger.info("client connected (%d total)", len(self.clients))
         try:
-            await websocket.send(json.dumps(self.current_state()))
+            await websocket.send(json.dumps(self.bridge.initial_message()))
             async for _message in websocket:
                 pass  # Inbound commands from old clients are ignored.
         except ConnectionClosed:
@@ -246,34 +323,36 @@ class BridgeServer:
         except Exception:
             self.logger.warning("connection error", exc_info=True)
         finally:
-            self.clients.discard(websocket)
-            self._send_errors.discard(websocket)
+            self._remove_client(websocket)
             self.logger.info("client disconnected (%d remaining)", len(self.clients))
 
-    # -- lifecycle -------------------------------------------------------
     async def start(self) -> "BridgeServer":
+        global _current_server
         self._stop_event = asyncio.Event()
         self._server = await serve(
-            self._handler,
+            handler,
             self.host,
             self.port,
             ping_interval=20,
             ping_timeout=20,
         )
+        _current_server = self
         for sock in self._server.sockets:
             self.port = sock.getsockname()[1]
             break
 
-        await self.poll_once()
+        for message in self.bridge.scan():
+            await self._broadcast(message)
 
         self._poll_task = asyncio.create_task(self._poll_loop())
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         self.logger.info(
-            "listening on %s:%d (watching %s)", self.host, self.port, self.broadcast_file
+            "listening on %s:%d (watching %s)", self.host, self.port, self.bridge.source
         )
         return self
 
     async def close(self) -> None:
+        global _current_server
         tasks = [t for t in (self._poll_task, self._heartbeat_task) if t is not None]
         self._poll_task = None
         self._heartbeat_task = None
@@ -294,6 +373,8 @@ class BridgeServer:
             self._server.close()
             await self._server.wait_closed()
             self._server = None
+        if _current_server is self:
+            _current_server = None
 
     def stop(self) -> None:
         if self._stop_event is not None:
@@ -304,9 +385,7 @@ class BridgeServer:
         try:
             await self.start()
         except OSError as exc:
-            self.logger.error(
-                "failed to bind to %s:%d: %s", self.host, self.port, exc
-            )
+            self.logger.error("failed to bind to %s:%d: %s", self.host, self.port, exc)
             return 1
         try:
             await self._stop_event.wait()
@@ -314,23 +393,35 @@ class BridgeServer:
             await self.close()
         return 0
 
-    # -- logging helpers -------------------------------------------------
     def _log_load_error(self, reason: Optional[str]) -> None:
         now = time.monotonic()
-        if reason == self._last_error_reason and now - self._last_error_time < LOG_ERROR_THROTTLE:
+        if (
+            reason == self._last_error_reason
+            and now - self._last_error_time < LOG_ERROR_THROTTLE
+        ):
             return
         self.logger.warning("broadcast source unavailable: %s", reason)
         self._last_error_reason = reason
         self._last_error_time = now
 
 
-def main(argv=None) -> int:
+_current_server: Optional[BridgeServer] = None
+
+
+async def handler(websocket) -> None:
+    """Server entrypoint; delegates to the currently active BridgeServer."""
+    server = _current_server
+    if server is None:
+        await websocket.close(code=1011, reason="no active bridge")
+        return
+    await server.handle_connection(websocket)
+
+
+async def main(argv=None) -> int:
+    """Run the bridge from parsed arguments. Returns the process exit code."""
     args = parse_args(argv)
     level = getattr(logging, str(args.log_level).upper(), logging.INFO)
-    logging.basicConfig(
-        level=level,
-        format="[LyricSh WS] %(levelname)s %(message)s",
-    )
+    logging.basicConfig(level=level, format="[LyricSh WS] %(levelname)s %(message)s")
 
     broadcast_file = (
         Path(args.broadcast_file) if args.broadcast_file else default_broadcast_path()
@@ -343,11 +434,8 @@ def main(argv=None) -> int:
         poll_interval=args.poll_interval,
         heartbeat_interval=args.heartbeat,
     )
-    try:
-        return asyncio.run(server.run())
-    except KeyboardInterrupt:
-        return 0
+    return await server.run()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(asyncio.run(main()))
