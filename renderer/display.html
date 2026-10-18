@@ -61,25 +61,6 @@
 
   .fade-in { opacity: 1; }
   .fade-out { opacity: 0; }
-
-  .connection-indicator {
-    position: fixed;
-    top: 2vh;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 1.4vh;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.35);
-    opacity: 0;
-    transition: opacity 0.4s ease;
-    pointer-events: none;
-  }
-
-  .connection-indicator.visible { opacity: 1; }
-  .connection-indicator.stale { color: rgba(255, 190, 80, 0.85); }
-  .connection-indicator.reconnecting { color: rgba(255, 255, 255, 0.55); }
-  .connection-indicator.waiting { color: rgba(255, 255, 255, 0.3); }
 </style>
 </head>
 <body>
@@ -89,7 +70,6 @@
     <div class="next-line" id="next"></div>
   </div>
   <div class="status-line" id="status">waiting...</div>
-  <div class="connection-indicator" id="indicator"></div>
 
 <script src="config.js"></script>
 <script src="connection.js"></script>
@@ -98,25 +78,16 @@
   const currentEl = document.getElementById('current');
   const nextEl = document.getElementById('next');
   const statusEl = document.getElementById('status');
-  const indicatorEl = document.getElementById('indicator');
 
-  const config = window.LyricShConfig || { wsUrl: 'ws://127.0.0.1:5006', staleAfter: 6000 };
-  const STALE_AFTER = config.staleAfter || 6000;
+  const config = window.LYRICSH_CONFIG || {};
+  const STALE_AFTER = config.staleAfterMs || 6000;
   const RECONNECT_GRACE_MS = 2000;
 
   const INACTIVE_STATUSES = ['waiting', 'stale', 'unavailable', 'stopped'];
 
+  let connected = false;
   let lastMessageAt = 0;
   let graceTimer = null;
-
-  function setIndicator(text, kind) {
-    indicatorEl.textContent = text || '';
-    indicatorEl.classList.toggle('visible', !!text);
-    indicatorEl.classList.remove('stale', 'reconnecting', 'waiting');
-    if (text && kind) {
-      indicatorEl.classList.add(kind);
-    }
-  }
 
   function fadeUpdate(el, text) {
     if (el.textContent === text) return;
@@ -135,12 +106,6 @@
     fadeUpdate(nextEl, '');
   }
 
-  function updateMeta(data) {
-    let label = (data.artist || '') + ' - ' + (data.title || '');
-    if (data.state === 2) label += ' (paused)';
-    statusEl.textContent = label;
-  }
-
   function clearGrace() {
     if (graceTimer) {
       clearTimeout(graceTimer);
@@ -148,28 +113,25 @@
     }
   }
 
-  function applyPayload(data) {
+  function updateDisplay(data) {
     const status = data.status || (data.state === 0 ? 'stopped' : 'ok');
     const fresh = data.source_fresh !== false;
 
     if (!fresh || INACTIVE_STATUSES.includes(status)) {
       fadeOutLyrics();
-      if (status === 'waiting') {
-        setIndicator('waiting', 'waiting');
-      } else if (status === 'unavailable') {
-        setIndicator('source unavailable', 'stale');
+      if (status === 'unavailable') {
+        statusEl.textContent = 'source unavailable';
       } else if (status === 'stopped') {
-        setIndicator('stopped', 'waiting');
+        statusEl.textContent = 'stopped';
       } else {
-        setIndicator('stale', 'stale');
+        statusEl.textContent = 'waiting for lyrics...';
       }
-      updateMeta(data);
       return;
     }
 
     if (status === 'fetching') {
-      setIndicator('...', 'waiting');
-      updateMeta(data);
+      fadeOutLyrics();
+      statusEl.textContent = '...';
       return;
     }
 
@@ -179,56 +141,59 @@
       fadeUpdate(prevEl, '');
       fadeUpdate(currentEl, placeholder);
       fadeUpdate(nextEl, '');
-      setIndicator('', '');
-      updateMeta(data);
+      statusEl.textContent = (data.artist || '') + ' - ' + (data.title || '');
       return;
     }
 
     fadeUpdate(prevEl, data.prev || '');
     fadeUpdate(currentEl, data.current || '');
     fadeUpdate(nextEl, data.next || '');
-    setIndicator('', '');
-    updateMeta(data);
+    let label = (data.artist || '') + ' - ' + (data.title || '');
+    if (data.state === 2) label += ' (paused)';
+    statusEl.textContent = label;
   }
 
-  const connection = new LyricShConnection(config.wsUrl, {
-    staleAfter: STALE_AFTER,
-    onStatus: (state, payload) => {
-      document.body.dataset.connectionState = state;
-
-      if (state === 'connecting') {
-        setIndicator('connecting', 'waiting');
-      } else if (state === 'reconnecting') {
-        setIndicator('reconnecting', 'reconnecting');
-        clearGrace();
-        graceTimer = setTimeout(fadeOutLyrics, RECONNECT_GRACE_MS);
-      } else if (state === 'stale') {
-        const sourceStatus = payload && payload.status;
-        if (!INACTIVE_STATUSES.includes(sourceStatus)) {
-          setIndicator('stale', 'stale');
-          fadeOutLyrics();
-        }
-      } else if (state === 'live') {
-        setIndicator('', '');
-        clearGrace();
-      }
+  const reconnector = createReconnector({
+    url: resolveWsUrl(config, window.location),
+    WebSocketImpl: WebSocket,
+    minDelay: config.reconnectMinMs || 500,
+    maxDelay: config.reconnectMaxMs || 10000,
+    onOpen: () => {
+      connected = true;
+      clearGrace();
+      statusEl.textContent = 'connected';
     },
-    onMessage: (payload) => {
+    onMessage: (event) => {
       lastMessageAt = Date.now();
       clearGrace();
-      applyPayload(payload);
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch (e) {
+        return;
+      }
+      if (!data || typeof data !== 'object') return;
+      updateDisplay(data);
+    },
+    onClose: () => {
+      connected = false;
+      statusEl.textContent = 'reconnecting...';
+      clearGrace();
+      graceTimer = setTimeout(fadeOutLyrics, RECONNECT_GRACE_MS);
+    },
+    onError: () => {
+      // The reconnect is scheduled by the close handler.
     }
   });
 
   setInterval(() => {
-    if (connection.getState() === 'live' && lastMessageAt && Date.now() - lastMessageAt > STALE_AFTER) {
-      document.body.dataset.connectionState = 'stale';
-      setIndicator('stale', 'stale');
+    if (connected && lastMessageAt && Date.now() - lastMessageAt > STALE_AFTER) {
       fadeOutLyrics();
+      statusEl.textContent = 'waiting for lyrics...';
     }
   }, 1000);
 
-  connection.start();
+  reconnector.start();
 </script>
 </body>
 </html>

@@ -1,248 +1,207 @@
 /*
- * LyricSh WebSocket connection with reconnect and staleness tracking.
+ * LyricSh renderer connection helpers (classic script, testable in Node).
  *
- * UMD-style: exposes window.LyricShConnection in the browser and
- * module.exports in Node so the same file is testable.
- *
- * Connection states: 'connecting', 'live', 'reconnecting', 'stale'.
- *
- *   var conn = new LyricShConnection(url, {
- *     WebSocket: WebSocket,        // injectable for tests
- *     now: () => Date.now(),       // injectable clock
- *     setTimeout: ..., clearTimeout: ...,
- *     reconnectDelays: [1000, ...],// override backoff schedule
- *     onStatus: (state, payload) => {},
- *     onMessage: (payload) => {},
- *   });
- *   conn.start();
+ * Exposes window.resolveWsUrl / window.createReconnector in the browser and
+ * module.exports = { resolveWsUrl, createReconnector } in Node.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) {
+  if (typeof module === "object" && module.exports) {
     module.exports = factory();
   } else {
-    root.LyricShConnection = factory();
+    var api = factory();
+    root.resolveWsUrl = api.resolveWsUrl;
+    root.createReconnector = api.createReconnector;
   }
-})(typeof self !== 'undefined' ? self : this, function () {
-  'use strict';
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
 
-  var STATES = {
-    CONNECTING: 'connecting',
-    LIVE: 'live',
-    RECONNECTING: 'reconnecting',
-    STALE: 'stale'
-  };
+  var DEFAULT_PORT = 5006;
+  var DEFAULT_HOST = "localhost";
 
-  var DEFAULT_RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 15000];
-  var DEFAULT_STALE_AFTER = 6000;
+  function isWsUrl(value) {
+    return typeof value === "string" && /^wss?:\/\/\S+$/i.test(value.trim());
+  }
 
-  function globalConfig() {
-    if (typeof window !== 'undefined' && window && window.LyricShConfig) {
-      return window.LyricShConfig;
+  function queryWsOverride(search) {
+    if (typeof search !== "string" || search.length === 0) {
+      return null;
     }
-    if (typeof globalThis !== 'undefined' && globalThis && globalThis.LyricShConfig) {
-      return globalThis.LyricShConfig;
+    var query = search.charAt(0) === "?" ? search.slice(1) : search;
+    var pairs = query.split("&");
+    for (var i = 0; i < pairs.length; i++) {
+      var part = pairs[i];
+      var eq = part.indexOf("=");
+      var key = eq === -1 ? part : part.slice(0, eq);
+      if (key === "ws") {
+        var raw = eq === -1 ? "" : part.slice(eq + 1);
+        try {
+          return decodeURIComponent(raw.replace(/\+/g, " "));
+        } catch (err) {
+          return raw;
+        }
+      }
     }
     return null;
   }
 
-  function LyricShConnection(url, options) {
-    options = options || {};
+  function resolveWsUrl(config, location) {
+    config = config || {};
+    location = location || {};
 
-    this.url = url == null ? '' : String(url);
-    this.onMessage = typeof options.onMessage === 'function' ? options.onMessage : function () {};
-    this.onStatus = typeof options.onStatus === 'function' ? options.onStatus : function () {};
-
-    this.WebSocketImpl =
-      options.WebSocket || (typeof WebSocket !== 'undefined' ? WebSocket : null);
-    this.now = typeof options.now === 'function' ? options.now : function () { return Date.now(); };
-    this.setTimeoutImpl =
-      typeof options.setTimeout === 'function'
-        ? options.setTimeout
-        : function (fn, ms) { return setTimeout(fn, ms); };
-    this.clearTimeoutImpl =
-      typeof options.clearTimeout === 'function'
-        ? options.clearTimeout
-        : function (id) { clearTimeout(id); };
-
-    var delays = options.reconnectDelays;
-    this.reconnectDelays =
-      Array.isArray(delays) && delays.length > 0 ? delays.slice() : DEFAULT_RECONNECT_DELAYS.slice();
-
-    var config = globalConfig();
-    if (options.staleAfter != null) {
-      this.staleAfter = options.staleAfter;
-    } else if (config && typeof config.staleAfter === 'number') {
-      this.staleAfter = config.staleAfter;
-    } else {
-      this.staleAfter = DEFAULT_STALE_AFTER;
+    var override = queryWsOverride(location.search);
+    if (isWsUrl(override)) {
+      return override.trim();
     }
 
-    this._socket = null;
-    this._timer = null;
-    this._state = STATES.CONNECTING;
-    this._attempt = 0;
-    this._started = false;
-    this._stopped = false;
+    if (isWsUrl(config.wsUrl)) {
+      return config.wsUrl.trim();
+    }
+
+    var host =
+      typeof location.hostname === "string" && location.hostname
+        ? location.hostname
+        : DEFAULT_HOST;
+    var port = config.wsPort || DEFAULT_PORT;
+    return "ws://" + host + ":" + port;
   }
 
-  LyricShConnection.prototype.start = function start() {
-    if (this._started || this._stopped) {
-      return this;
-    }
-    if (!this.WebSocketImpl) {
-      throw new Error('LyricShConnection: no WebSocket implementation available');
-    }
-    this._started = true;
-    this._state = STATES.CONNECTING;
-    this.onStatus(STATES.CONNECTING, null);
-    this._open();
-    return this;
-  };
+  function createReconnector(options) {
+    options = options || {};
 
-  LyricShConnection.prototype._open = function _open() {
-    var self = this;
-    var socket = new this.WebSocketImpl(this.url);
-    this._socket = socket;
-    socket.onopen = function () { self._handleOpen(socket); };
-    socket.onmessage = function (event) { self._handleMessage(socket, event); };
-    socket.onclose = function () { self._handleClose(socket); };
-    socket.onerror = function () { self._handleError(socket); };
-  };
+    var url = options.url;
+    var WebSocketImpl = options.WebSocketImpl;
+    var setTimeoutImpl =
+      options.setTimeoutImpl ||
+      function (fn, ms) {
+        return setTimeout(fn, ms);
+      };
+    var clearTimeoutImpl =
+      options.clearTimeoutImpl ||
+      function (id) {
+        clearTimeout(id);
+      };
+    var onOpen = options.onOpen || function () {};
+    var onMessage = options.onMessage || function () {};
+    var onClose = options.onClose || function () {};
+    var onError = options.onError || function () {};
+    var minDelay = options.minDelay != null ? options.minDelay : 500;
+    var maxDelay = options.maxDelay != null ? options.maxDelay : 10000;
+    var random = options.random || Math.random;
 
-  LyricShConnection.prototype._handleOpen = function _handleOpen(socket) {
-    if (socket !== this._socket) {
-      return;
-    }
-    this._attempt = 0;
-    this._setState(STATES.LIVE, null);
-  };
+    var socket = null;
+    var timer = null;
+    var attempt = 0;
+    var started = false;
+    var stopped = false;
 
-  LyricShConnection.prototype._handleError = function _handleError(socket) {
-    if (socket !== this._socket) {
-      return;
+    function delayFor(index) {
+      var base = Math.min(minDelay * Math.pow(2, index), maxDelay);
+      var jittered = base + base * random();
+      return Math.min(Math.round(jittered), maxDelay);
     }
-    // The reconnect is scheduled by onclose (which always follows onerror for a
-    // dropped socket), so error alone must not create a second timer.
-    if (this._state !== STATES.RECONNECTING) {
-      this._setState(STATES.RECONNECTING, null);
-    }
-  };
 
-  LyricShConnection.prototype._handleClose = function _handleClose(socket) {
-    if (socket !== this._socket) {
-      return;
-    }
-    this._socket = null;
-    if (this._stopped) {
-      return;
-    }
-    this._setState(STATES.RECONNECTING, null);
-    this._scheduleReconnect();
-  };
-
-  LyricShConnection.prototype._scheduleReconnect = function _scheduleReconnect() {
-    if (this._stopped || this._timer !== null) {
-      return;
-    }
-    var self = this;
-    var index = Math.min(this._attempt, this.reconnectDelays.length - 1);
-    var delay = this.reconnectDelays[index];
-    this._attempt += 1;
-    this._timer = this.setTimeoutImpl(function () {
-      self._timer = null;
-      if (self._stopped) {
+    function connect() {
+      if (stopped) {
         return;
       }
-      self._open();
-    }, delay);
-  };
+      socket = new WebSocketImpl(url);
+      socket.onopen = handleOpen;
+      socket.onmessage = handleMessage;
+      socket.onclose = handleClose;
+      socket.onerror = handleError;
+    }
 
-  LyricShConnection.prototype._handleMessage = function _handleMessage(socket, event) {
-    if (socket !== this._socket) {
-      return;
+    function handleOpen() {
+      attempt = 0;
+      onOpen();
     }
-    var payload;
-    try {
-      payload = JSON.parse(event && typeof event.data === 'string' ? event.data : '');
-    } catch (err) {
-      return; // malformed payloads are ignored entirely
-    }
-    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-      return;
-    }
-    this.onMessage(payload);
-    if (this._isStale(payload)) {
-      this._setState(STATES.STALE, payload);
-    } else {
-      this._setState(STATES.LIVE, payload);
-    }
-  };
 
-  LyricShConnection.prototype._isStale = function _isStale(payload) {
-    if (payload.source_fresh === false) {
-      return true;
+    function handleMessage(event) {
+      onMessage(event);
     }
-    if (typeof payload.updated_at === 'string') {
-      var parsed = Date.parse(payload.updated_at);
-      if (!isNaN(parsed) && this.now() - parsed > this.staleAfter) {
-        return true;
+
+    function handleError() {
+      // onclose schedules the reconnect; error alone must not create a timer.
+      onError();
+    }
+
+    function handleClose() {
+      socket = null;
+      if (stopped) {
+        return;
       }
+      schedule();
     }
-    return false;
-  };
 
-  LyricShConnection.prototype._setState = function _setState(state, payload) {
-    var changed = state !== this._state;
-    this._state = state;
-    if (changed) {
-      this.onStatus(state, payload === undefined ? null : payload);
+    function schedule() {
+      if (stopped || timer !== null) {
+        return;
+      }
+      var delay = delayFor(attempt);
+      attempt += 1;
+      timer = setTimeoutImpl(function () {
+        timer = null;
+        if (stopped) {
+          return;
+        }
+        connect();
+      }, delay);
     }
-  };
 
-  LyricShConnection.prototype.getState = function getState() {
-    return this._state;
-  };
-
-  LyricShConnection.prototype.getAttempt = function getAttempt() {
-    return this._attempt;
-  };
-
-  LyricShConnection.prototype.send = function send(data) {
-    if (this._socket && typeof this._socket.send === 'function') {
-      this._socket.send(data);
-      return true;
+    function start() {
+      if (started || stopped) {
+        return;
+      }
+      started = true;
+      connect();
     }
-    return false;
-  };
 
-  LyricShConnection.prototype.disconnect = function disconnect() {
-    this._stopped = true;
-    if (this._timer !== null) {
-      this.clearTimeoutImpl(this._timer);
-      this._timer = null;
-    }
-    var socket = this._socket;
-    this._socket = null;
-    if (socket) {
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      if (typeof socket.close === 'function') {
-        try {
-          socket.close();
-        } catch (err) {
-          /* closing an already-closed socket is harmless */
+    function stop() {
+      stopped = true;
+      started = false;
+      if (timer !== null) {
+        clearTimeoutImpl(timer);
+        timer = null;
+      }
+      var current = socket;
+      socket = null;
+      if (current) {
+        current.onopen = null;
+        current.onmessage = null;
+        current.onclose = null;
+        current.onerror = null;
+        if (typeof current.close === "function") {
+          try {
+            current.close();
+          } catch (err) {
+            /* closing an already-closed socket is harmless */
+          }
         }
       }
     }
-    return this;
+
+    function send(data) {
+      if (socket && typeof socket.send === "function") {
+        socket.send(data);
+        return true;
+      }
+      return false;
+    }
+
+    function getAttempt() {
+      return attempt;
+    }
+
+    return {
+      start: start,
+      stop: stop,
+      send: send,
+      getAttempt: getAttempt
+    };
+  }
+
+  return {
+    resolveWsUrl: resolveWsUrl,
+    createReconnector: createReconnector
   };
-
-  LyricShConnection.prototype.stop = LyricShConnection.prototype.disconnect;
-
-  LyricShConnection.STATES = STATES;
-  LyricShConnection.DEFAULT_RECONNECT_DELAYS = DEFAULT_RECONNECT_DELAYS;
-
-  return LyricShConnection;
 });
