@@ -113,6 +113,9 @@ class ValidatePayloadTest(unittest.TestCase):
             state.validate_payload({"schema_version": 1}).payload["schema_version"], 1
         )
         self.assertEqual(state.validate_payload({}).payload["schema_version"], 1)
+        legacy = state.validate_payload({"schema_version": 0})
+        self.assertTrue(legacy.ok)
+        self.assertEqual(legacy.payload["schema_version"], 1)
         result = state.validate_payload({"schema_version": 2})
         self.assertFalse(result.ok)
         self.assertEqual(result.reason, "unsupported_schema_version")

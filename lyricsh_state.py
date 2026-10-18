@@ -118,9 +118,10 @@ def validate_payload(data: object) -> ValidationResult:
         if (
             _is_bool(schema_version)
             or not isinstance(schema_version, int)
-            or schema_version != SCHEMA_VERSION
+            or schema_version > SCHEMA_VERSION
         ):
             return ValidationResult(False, "unsupported_schema_version", None)
+        schema_version = SCHEMA_VERSION
     normalized["schema_version"] = schema_version
 
     if "sequence" not in data:
