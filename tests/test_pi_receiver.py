@@ -44,13 +44,33 @@ class ReceiverStateTest(unittest.TestCase):
 
     def test_paused_with_fresh_source_keeps_lines(self):
         state = ReceiverState(stale_after=6.0)
-        state.apply(valid_payload(current="paused line", state=0), 1000.0)
+        state.apply(valid_payload(current="paused line", state=2), 1000.0)
         state.tick(1000.0)
 
         display = state.display()
         self.assertTrue(display["paused"])
         self.assertEqual(display["current"], "paused line")
         self.assertEqual(display["prev"], "previous")
+
+    def test_stopped_state_zero_with_fresh_source_is_not_paused(self):
+        state = ReceiverState(stale_after=6.0)
+        state.apply(valid_payload(current="stopped line", state=0), 1000.0)
+        state.tick(1000.0)
+
+        display = state.display()
+        self.assertTrue(state.source_fresh)
+        self.assertFalse(display["paused"])
+        self.assertEqual(display["current"], "stopped line")
+
+    def test_legacy_state_three_with_fresh_source_is_not_paused(self):
+        state = ReceiverState(stale_after=6.0)
+        state.apply(valid_payload(current="legacy line", state=3), 1000.0)
+        state.tick(1000.0)
+
+        display = state.display()
+        self.assertTrue(state.source_fresh)
+        self.assertFalse(display["paused"])
+        self.assertEqual(display["current"], "legacy line")
 
     def test_packet_loss_becomes_stale_after_threshold(self):
         state = ReceiverState(stale_after=6.0)

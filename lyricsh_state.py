@@ -107,7 +107,11 @@ def validate_payload(data: object) -> ValidationResult:
         value = data[field]
         if _is_bool(value) or not isinstance(value, (int, float)):
             return ValidationResult(False, "invalid_" + field, None)
-        if not math.isfinite(value) or value < 0:
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            return ValidationResult(False, "invalid_" + field, None)
+        if not finite or value < 0:
             return ValidationResult(False, "invalid_" + field, None)
         normalized[field] = value
 

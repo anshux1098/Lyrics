@@ -19,10 +19,11 @@ See `docs/broadcast-protocol.md` for the payload contract.
   meaningful change, plus a 2 s heartbeat.
 - A shared protocol module (`lyricsh_state.py`) validates payloads and computes
   freshness (mtime-based, 6 s stale window) for every transport.
-- The WebSocket bridge (`websocket_bridge.py`) is configurable, tolerant of
-  malformed/missing files, and adds `source_fresh` / `source_age_ms`.
+- The WebSocket bridge (`websocket_bridge.py`) is configurable and tolerant of
+  malformed/missing files.
 - The UDP broadcaster (`udp_broadcaster.py`) adds heartbeats so the Pi recovers
   from lost datagrams.
+- Both transports add `source_fresh` / `source_age_ms` to the payloads they send.
 - The browser renderer reconnects with exponential backoff and shows
   waiting/stale/instrumental states distinctly from lyric content.
 - The Pi receiver (`pi_receiver.py`) tracks freshness and never displays stale

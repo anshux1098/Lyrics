@@ -107,6 +107,14 @@ class ValidatePayloadTest(unittest.TestCase):
         self.assertTrue(state.validate_payload({"position": 1.5}).ok)
         self.assertTrue(state.validate_payload({"duration": 0}).ok)
 
+    def test_huge_numeric_values_rejected_without_overflow(self):
+        for field in ("position", "duration"):
+            with self.subTest(field=field):
+                result = state.validate_payload({field: 10**400})
+                self.assertFalse(result.ok)
+                self.assertEqual(result.reason, "invalid_" + field)
+                self.assertIsNone(result.payload)
+
     def test_schema_version(self):
         self.assertTrue(state.validate_payload({"schema_version": 1}).ok)
         self.assertEqual(

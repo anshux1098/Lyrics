@@ -186,7 +186,7 @@ class ReceiverState:
             "next": self.last_valid.get("next", ""),
             "artist": self.last_valid.get("artist", ""),
             "title": self.last_valid.get("title", ""),
-            "paused": self.last_valid.get("state", 1) == 0,
+            "paused": self.last_valid.get("state", 1) == 2,
         }
 
 

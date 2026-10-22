@@ -28,13 +28,13 @@ manual verification.
 ## Files
 
 New: `.gitignore`, `requirements.txt`, `requirements-dev.txt`,
-`lyricsh_state.py`, `udp_broadcaster.py`, `tests/*.py`,
+`lyricsh_state.py`, `tests/*.py`,
 `renderer/config.js`, `renderer/connection.js`, `tests/js/connection.test.js`,
 `docs/broadcast-protocol.md`, `docs/batch-1-report.md`.
 
 Modified: `MinimalLyrics/Lyrics.ini`, `MinimalLyrics/@Resources/Scripts/Lyrics.lua`
-(UTF-16 LE BOM preserved), `websocket_bridge.py`, `pi_receiver.py`,
-`renderer/display.html`, `broadcast_bridge.lua`, `README.md`.
+(UTF-16 LE BOM preserved), `websocket_bridge.py`, `udp_broadcaster.py`,
+`pi_receiver.py`, `renderer/display.html`, `broadcast_bridge.lua`, `README.md`.
 
 ### Commits
 
@@ -53,8 +53,9 @@ Modified: `MinimalLyrics/Lyrics.ini`, `MinimalLyrics/@Resources/Scripts/Lyrics.l
 | `701e183` | fix: revert unintended README encoding change; document Pi deploy |
 | `7fbecc9` | docs: broadcast protocol, Batch 1 README, and report |
 | `d028dc5` | docs: correct protocol and report accuracy after review |
+| `93dd97b` | docs: correct UDP wording and final commit table |
 
-A final docs-accuracy correction commit follows `d028dc5`.
+Follow-up fix commits continue through HEAD.
 
 ## Test evidence
 
@@ -62,7 +63,7 @@ All commands run from `C:\lyricsh`.
 
 ```
 .venv\Scripts\python.exe -m unittest discover -s tests -v
-  -> Ran 121 tests ... OK
+  -> Ran 124 tests ... OK
 
 node --check renderer/connection.js
   -> exit 0
@@ -136,7 +137,7 @@ is not referenced by any active code path.
 
 ## Pass / fail
 
-**PASS** for all automated, in-scope work: 121 Python tests, 17 Node tests, the
+**PASS** for all automated, in-scope work: 124 Python tests, 17 Node tests, the
 syntax checks, whitespace check, encoding checks, and file-integrity checks all
 succeed. The five interactive/hardware items above are **not verified** and must
 be run before considering Batch 1 shipped.
