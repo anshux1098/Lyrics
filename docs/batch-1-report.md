@@ -51,7 +51,7 @@ Modified: `MinimalLyrics/Lyrics.ini`, `MinimalLyrics/@Resources/Scripts/Lyrics.l
 | `2548931` | fix: ship brief-conform renderer config and reconnector |
 | `c3e62ef` | feat: UDP heartbeat and Pi receiver recovery |
 | `701e183` | fix: revert unintended README encoding change; document Pi deploy |
-| (Task 7) | docs: broadcast protocol, Batch 1 README, and report |
+| `7fbecc9` | docs: broadcast protocol, Batch 1 README, and report |
 
 ## Test evidence
 
@@ -100,17 +100,20 @@ git status --short --branch
 
 ## Known limitations / deferred minor issues
 
-From the SDD ledger, still open:
+Curated subset of open items from the SDD ledger (not exhaustive):
 
 - `state == 3` is broadcast/validated as stopped, but the local Rainmeter display
   path was not fully re-verified for that legacy value.
-- Browser reconnect backoff does not apply jitter to the first attempt (the
-  first delay is a flat `minDelay`); later attempts add jitter.
+- Browser reconnect backoff applies jitter on **every** attempt, including the
+  first: the first retry is 500–1000 ms (not a flat 500 ms), capped at 10 s.
 - Browser DOM status mapping has no automated coverage; a real browser session
   was not run.
 - Pi rendering (pygame output) is unverified without hardware.
 - UDP broadcast across subnets (`255.255.255.255` is subnet-limited) is
   unverified; routed subnets would need a directed broadcast address.
+- UDP payloads larger than 1,400 bytes (`MAX_PAYLOAD_BYTES`) are skipped, not
+  truncated; an oversized lyric line can be dropped until the content shrinks.
+- The UDP broadcaster does not log load errors (only the WebSocket bridge does).
 
 Other deferred minors: `compute_freshness` return annotation, a dead
 `_with_env` helper, an unreachable `IsADirectoryError` branch, a possible
@@ -135,5 +138,5 @@ be run before considering Batch 1 shipped.
 1. Run the five manual checks, starting with the Rainmeter publisher, then the
    browser, LAN, and Pi paths.
 2. Address the deferred minors above (or explicitly accept them), particularly
-   the `state == 3` display path and first-attempt backoff jitter.
+   the `state == 3` local display path and the UDP payload-size limit.
 3. Only after manual verification, deploy to the live skin and push the branch.

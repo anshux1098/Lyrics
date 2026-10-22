@@ -30,6 +30,10 @@ See `docs/broadcast-protocol.md` for the payload contract.
 
 ## Quick start
 
+Prerequisite: create the x64 Python 3.13 environment and install the pinned
+dependencies first (see *Development environment*); the bridge command below
+uses it.
+
 1. **Publisher (Rainmeter).** Load the MinimalLyrics skin. The Lua engine writes
    the broadcast JSON automatically. (See *Deployment* to update the live skin.)
 2. **Bridge.**
@@ -65,7 +69,7 @@ node --test tests/js/connection.test.js
 
 ## Configuration
 
-All components read environment variables as defaults; CLI flags override them.
+The Python components read environment variables as defaults; CLI flags override them.
 
 ### WebSocket bridge (`websocket_bridge.py`)
 
@@ -142,8 +146,8 @@ Roll back by copying the backup files over the live skin and refreshing.
 - **Renderer says "waiting for lyrics..."** — no valid source file yet. Confirm
   Rainmeter is running the skin and the JSON file exists.
 - **Renderer/Pi says stale / "Connection lost"** — the source stopped updating
-  for more than 6 s (Rainmeter closed, paused with no heartbeat, or a broken
-  path). Check Rainmeter and `%TEMP%\lyricsh_engine.log`.
+  for more than 6 s (Rainmeter closed or reloading, the publisher is erroring,
+  or the broadcast path is wrong). Check Rainmeter and `%TEMP%\lyricsh_engine.log`.
 - **LAN browser can't connect** — the bridge binds `127.0.0.1` by default. Start
   it with `--host 0.0.0.0` and add the inbound TCP firewall rule for port 5006;
   then use `?ws=ws://<pc-ip>:5006`.

@@ -16,9 +16,12 @@ Rainmeter Lua publisher ──writes──▶ <TEMP>\lyricsh_broadcast.json
               renderer/display.html                 pi_receiver.py (pygame)
 ```
 
-The publisher owns the lyric state. Transports only read the JSON file,
-validate it with the shared module `lyricsh_state.py`, add transport-level
-freshness, and forward it. No transport rewrites lyric content.
+The publisher owns the lyric state. Transports only read the destination JSON
+file (never `<path>.tmp`), validate it with the shared module `lyricsh_state.py`,
+add transport-level freshness, and forward it. Transports do not rewrite lyric
+content, with one deliberate exception: a `stale` payload blanks
+`prev`/`current`/`next` (see below). The WebSocket bridge logs load errors
+(throttled); the UDP broadcaster does not.
 
 ## Schema v1 fields
 
@@ -35,7 +38,7 @@ by the Python transports; the rest are produced by the Lua publisher.
 | `state` | int | `0`/`1`/`2`/`3` | Playback state, see below. |
 | `position` | number | **seconds** | Playback position. Defaults to `0`; negative/non-finite rejected. |
 | `duration` | number | **seconds** | Track duration. Defaults to `0`; negative/non-finite rejected. |
-| `schema_version` | int | `1` | Missing = v1. Values `> 1` are rejected (never broadcast). |
+| `schema_version` | int | `1` | Missing = v1. Values `<= 1` (including `0`/negative) are accepted and normalized to `1`; values `> 1` are rejected (never broadcast). |
 | `sequence` | int | `>= 0` | Publisher change counter, see below. |
 | `updated_at` | string\|null | UTC ISO 8601 (`YYYY-MM-DDTHH:MM:SSZ`) | Set on every publication. |
 | `status` | string | see enum below | Lyric availability. Derived from `state` when absent. |
@@ -77,9 +80,10 @@ Transport-synthesized values:
 4. `ok` — a local or fetched LRC is loaded and a line is active.
 5. `instrumental` / `no_lyrics` — lyrics were searched for but none apply.
 
-`unavailable` beats `stopped`; `stopped` beats everything else. The transport
-`stale`/`waiting` states are only applied when the source itself is missing or
-too old, and they override the publisher status for display purposes.
+Full precedence (highest first): `unavailable` > `stopped` > `fetching` > `ok`
+> `instrumental`/`no_lyrics`. The transport `stale`/`waiting` states are only
+applied when the source itself is missing or too old, and they override the
+publisher status for display purposes.
 
 When `status` is absent, validation derives `stopped` for `state` `0`/`3` and
 `ok` otherwise.
@@ -133,24 +137,32 @@ and the rename the destination file briefly **does not exist**.
 
 Recovery behavior:
 
-- If the transport reads during that gap it sees a missing file, logs it, and
-  **retains the last valid payload and its original mtime** — freshness keeps
-  counting down from the last real write, so it never spuriously resets.
-- If a partial/malformed `.tmp` or destination is read, it is rejected and the
-  last valid payload is retained.
-- A valid file reappearing is emitted immediately, even if its content is
-  byte-identical to the last valid payload (recovery signal).
+- If the transport reads during that gap it sees a missing file and **retains
+  the last valid payload and its original mtime** — freshness keeps counting
+  down from the last real write, so a brief gap cannot make the source look
+  fresher. The bridge logs the missing load (throttled); the UDP broadcaster
+  stays quiet.
+- If a partial/malformed destination is read, it is rejected and the last valid
+  payload is retained.
+- Recovery is **immediate only after a stale→fresh transition** (or a real
+  content change). A brief gap that does not cross the stale threshold produces
+  the same send signature (payload + freshness), so it is not re-emitted
+  immediately; the next update waits for the next heartbeat or content change
+  (up to 2 s). Transports read only the destination path, never `.tmp`.
 
 ## WebSocket transport
 
 - Default bind: `127.0.0.1:5006` (loopback only).
 - On connect, the client receives the current enriched state, a `stale`
   payload if the source is old, or a `waiting` payload if no file exists yet.
-- A client heartbeat re-sends the current state every 2 s.
-- For LAN access, bind all interfaces and open the firewall:
+- A client heartbeat re-sends the current state every 2 s, but only after a
+  valid source has been observed. Before that, each client gets the `waiting`
+  payload once on connect.
+- For LAN access, bind all interfaces and open the firewall (the
+  `New-NetFirewallRule` call requires an **elevated** PowerShell):
 
 ```powershell
-python websocket_bridge.py --host 0.0.0.0 --port 5006
+.venv\Scripts\python.exe websocket_bridge.py --host 0.0.0.0 --port 5006
 New-NetFirewallRule -DisplayName "LyricSh WS" -Direction Inbound -Protocol TCP -LocalPort 5006 -Action Allow
 ```
 
@@ -166,9 +178,14 @@ The renderer connects to:
 - Receiver bind default: `0.0.0.0:5005` (all interfaces, `SO_REUSEADDR`).
 - UDP is fire-and-forget; periodic 2 s heartbeats make a dropped datagram
   recoverable within one interval.
-- The receiver marks the source `stale` after 6 s without a packet, clears the
-  lyric lines, and shows a neutral status; a fresh packet restores the lines
-  immediately.
+- The receiver marks the source `stale` after 6 s without a packet. In stale
+  mode it blanks the lyric lines but may still show `artist — title` when the
+  last payload carried metadata; a fresh packet restores the lines immediately.
+- **Datagram size limit.** The broadcaster encodes compact UTF-8 JSON and
+  **silently skips any payload larger than 1,400 bytes** (`MAX_PAYLOAD_BYTES`)
+  rather than truncating it. A very long lyric line plus metadata can exceed
+  this; the same oversized payload keeps being skipped, so heartbeats will not
+  recover it until the content shrinks.
 - Deployment: `lyricsh_state.py` **must sit alongside** `pi_receiver.py` in the
   same directory, since the receiver imports it as the shared protocol module.
   No repo checkout is required on the Pi.
@@ -176,9 +193,12 @@ The renderer connects to:
   inside `main()`); the state machine and protocol logic are importable without
   a display server.
 
-```bash
+```powershell
 # PC (broadcaster)
-python udp_broadcaster.py
+.venv\Scripts\python.exe udp_broadcaster.py
+```
+
+```bash
 # Pi (receiver)
 python3 pi_receiver.py --host 0.0.0.0 --port 5005
 ```
@@ -187,7 +207,9 @@ python3 pi_receiver.py --host 0.0.0.0 --port 5005
 
 - Payloads that omit the newer fields (`schema_version`, `sequence`,
   `updated_at`, `status`) are accepted and defaulted; they are treated as v1.
-- `schema_version > 1` is rejected and never broadcast.
+- `schema_version <= 1` (including `0`/negative) is accepted and normalized to
+  `1`; `schema_version > 1` is rejected and never broadcast.
 - Unknown/extra fields are preserved on the wire.
-- The transports never modify lyric content; they only add and refresh
-  `source_fresh` / `source_age_ms` and synthesize `stale` / `waiting`.
+- The transports do not rewrite lyric content, except that a synthesized `stale`
+  payload blanks `prev`/`current`/`next`. They add and refresh `source_fresh` /
+  `source_age_ms` and may synthesize `stale` / `waiting`.

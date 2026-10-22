@@ -22,3 +22,6 @@ MinimalLyrics/@Resources/Lyrics/*.lrc
 !MinimalLyrics/@Resources/Lyrics/Sample Artist - Sample Title.lrc
 Lyrics/@Resources/lyrics/*.lrc
 !Lyrics/@Resources/lyrics/Sample Artist - Sample Title.lrc
+
+# Local SDD working artifacts (briefs, reports, review diffs)
+.superpowers/
