@@ -182,10 +182,10 @@ The renderer connects to:
   mode it blanks the lyric lines but may still show `artist — title` when the
   last payload carried metadata; a fresh packet restores the lines immediately.
 - **Datagram size limit.** The broadcaster encodes compact UTF-8 JSON and
-  **silently skips any payload larger than 1,400 bytes** (`MAX_PAYLOAD_BYTES`)
-  rather than truncating it. A very long lyric line plus metadata can exceed
-  this; the same oversized payload keeps being skipped, so heartbeats will not
-  recover it until the content shrinks.
+  **skips any payload larger than 1,400 bytes** (`MAX_PAYLOAD_BYTES`), logging a
+  warning rather than truncating it. A very long lyric line plus metadata can
+  exceed this; the same oversized payload keeps being skipped, so heartbeats
+  will not recover it until the content shrinks.
 - Deployment: `lyricsh_state.py` **must sit alongside** `pi_receiver.py` in the
   same directory, since the receiver imports it as the shared protocol module.
   No repo checkout is required on the Pi.

@@ -52,6 +52,9 @@ Modified: `MinimalLyrics/Lyrics.ini`, `MinimalLyrics/@Resources/Scripts/Lyrics.l
 | `c3e62ef` | feat: UDP heartbeat and Pi receiver recovery |
 | `701e183` | fix: revert unintended README encoding change; document Pi deploy |
 | `7fbecc9` | docs: broadcast protocol, Batch 1 README, and report |
+| `d028dc5` | docs: correct protocol and report accuracy after review |
+
+A final docs-accuracy correction commit follows `d028dc5`.
 
 ## Test evidence
 
@@ -119,6 +122,11 @@ Other deferred minors: `compute_freshness` return annotation, a dead
 `_with_env` helper, an unreachable `IsADirectoryError` branch, a possible
 `test_malformed_not_broadcast` timing flake, and the module-global
 `_current_server` singleton in the bridge.
+
+One concurrent Python+Node run produced four transient async failures; five
+sequential reruns of `tests.test_websocket_bridge` passed, as did the full
+sequential suite. Treat the async socket tests as a residual flake risk under
+heavy parallel load.
 
 One residual item for the "no old debug paths" check: the deprecated reference
 file `broadcast_bridge.lua` still contains an illustrative hardcoded Windows
