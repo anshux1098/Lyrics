@@ -41,7 +41,7 @@ jobs:
         run: |
           git clone https://github.com/anomalyco/rune.git rune
           git -C rune checkout 353829be7e704f6df380a6159103a0918a080690
-          git -C rune apply ../minimal-lyrics-rune/patches/rune-always-on-bottom.patch
+          git -C rune apply --ignore-whitespace ../minimal-lyrics-rune/patches/rune-always-on-bottom.patch
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
