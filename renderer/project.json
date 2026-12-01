@@ -1,0 +1,25 @@
+{
+  "title": "MinimalLyrics Live Wallpaper",
+  "type": "web",
+  "file": "display.html",
+  "description": "Minimalist synchronized 3-line lyrics wallpaper powered by LyricSh WebSocket Bridge (ws://localhost:5006).",
+  "general": {
+    "properties": {
+      "lighttheme": {
+        "text": "Light Wallpaper Theme",
+        "type": "bool",
+        "value": false
+      },
+      "leftalign": {
+        "text": "Left-Align Lyrics (MinimalDesktop Style)",
+        "type": "bool",
+        "value": false
+      },
+      "transparent": {
+        "text": "Hide Status Footer (Clean Mode)",
+        "type": "bool",
+        "value": true
+      }
+    }
+  }
+}

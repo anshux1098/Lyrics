@@ -345,5 +345,127 @@ class EncodingTest(PublisherTestCase):
         self.assertNotIn("\ufffd", text)
 
 
+class EnhancedFeaturesTest(PublisherTestCase):
+    def test_escaped_quotes_braces_and_unicode_in_synced_lyrics(self):
+        h = self._blank_harness(artist="TestArtist", title="TestSong")
+        h.set_value_measure("MeasurePosition", 12)
+        h.set_value_measure("MeasureDuration", 180)
+        body = (
+            '[{"id":42,"instrumental":false,"duration":180,'
+            '"syncedLyrics":"[00:10.00]She said \\"Hello {world}\\" \\u266a\\n[00:20.00]Next line",'
+            '"plainLyrics":""}]'
+        )
+        h.run_fetch(body)
+        payload = h.read_broadcast()
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["current"], 'She said "Hello {world}" \u266a')
+        self.assertEqual(payload["next"], "Next line")
+
+    def test_intro_and_instrumental_breaks_and_offset_persistence(self):
+        h = LuaHarness()
+        self.addCleanup(h.cleanup)
+        h.write_lrc(
+            "IntroArtist",
+            "IntroSong",
+            "[00:10.00]<00:10.00>First <00:11.00>vocal\n[00:15.00]\n[00:25.00]After solo\n",
+        )
+        h.load()
+        h.set_string_measure("MeasureArtist", "IntroArtist")
+        h.set_string_measure("MeasureTitle", "IntroSong")
+        h.set_value_measure("MeasureState", 1)
+        h.set_value_measure("MeasureStatus", 1, "")
+        h.set_value_measure("MeasurePosition", 1.0)
+        h.set_value_measure("MeasureDuration", 180)
+        h.initialize()
+        h.update()
+
+        p = h.read_broadcast()
+        self.assertEqual(p["current"], "\u266a \u2022 \u2022 \u2022")
+        self.assertEqual(p["next"], "First vocal")
+
+        h.remove_broadcast()
+        h.set_value_measure("MeasurePosition", 16.0)
+        h.update()
+        p2 = h.read_broadcast()
+        self.assertEqual(p2["prev"], "First vocal")
+        self.assertEqual(p2["current"], "\u266a \u2022 \u2022 \u2022")
+        self.assertEqual(p2["next"], "After solo")
+
+        h.lua.globals().NudgeOffset(0.5)
+        lrc_path = h.resdir / "Lyrics" / "IntroArtist - IntroSong.lrc"
+        self.assertIn("[offset:500]", lrc_path.read_text(encoding="utf-8"))
+        h.lua.globals().ResetOffset()
+        self.assertIn("[offset:0]", lrc_path.read_text(encoding="utf-8"))
+
+    def test_two_stage_fetch_and_plain_lyrics_autoscroll(self):
+        h = self._blank_harness(artist="CleanArtist", title="CleanSong")
+        h.set_string_measure("MeasureRawArtist", "CleanArtist")
+        h.set_string_measure("MeasureRawTitle", "CleanSong (Club Remix)")
+        h.set_value_measure("MeasurePosition", 90)
+        h.set_value_measure("MeasureDuration", 180)
+
+        # Stage 1 (raw title) returns empty -> triggers Stage 2 (cleaned title)
+        h.run_fetch("[]")
+        self.assertEqual(h.read_broadcast()["status"], "fetching")
+
+        h.update()  # fetchWait -2 -> -1
+        h.update()  # fetchWait -1 -> 0
+        h.set_fetch_result(
+            '[{"id":99,"instrumental":false,"syncedLyrics":"",'
+            '"plainLyrics":"Verse 1\\nVerse 2\\nVerse 3\\nVerse 4","duration":180}]'
+        )
+        h.update()  # poll -> apply
+        p = h.read_broadcast()
+        self.assertEqual(p["status"], "ok")
+        self.assertEqual(p["current"], "Verse 3")
+
+    def test_toast_feedback_seek_theme_autohide_and_collab_fallback(self):
+        h = self._scenario(position=22.0, duration=100.0)
+        h.update()
+        self.assertEqual(h.read_broadcast()["current"], "Line three")
+
+        # 1. NudgeOffset shows toast on MeterPrev without polluting broadcast JSON
+        h.lua.globals().NudgeOffset(0.25)
+        h.update()
+        self.assertEqual(h.meter_text("MeterPrev"), "Sync Offset: +0.25s")
+        self.assertEqual(h.read_broadcast()["prev"], "Line two")
+
+        # 2. SeekLine(1) jumps to Line four (30.0s - 0.25s = 29.75s -> 29.75%)
+        h.lua.globals().SeekLine(1)
+        seek_bangs = [
+            b for b in h.bangs()
+            if len(b) == 3 and b[0] == "!CommandMeasure" and b[1] == "MeasurePosition"
+        ]
+        self.assertTrue(any("SetPosition" in b[2] for b in seek_bangs))
+
+        # 3. ToggleTheme switches between Dark Ink (20,20,20) and Light Ink (245,245,250)
+        h.lua.globals().ToggleTheme()
+        self.assertIn("245,245,250,240", h.meter_colors("MeterCurrent"))
+
+        # 4. ToggleAutoHide blanks meters when stopped while broadcast status is stopped
+        h.lua.globals().ToggleAutoHide()
+        for _ in range(13):
+            h.update()  # expire toast
+        h.set_value_measure("MeasureState", 0)
+        h.update()
+        self.assertEqual(h.meter_text("MeterCurrent"), "")
+        self.assertEqual(h.read_broadcast()["status"], "stopped")
+
+        # 5. Collaboration artist fallback ("Drake, 21 Savage" -> "Drake")
+        h2 = self._blank_harness(artist="Drake, 21 Savage", title="Rich Flex")
+        h2.set_value_measure("MeasurePosition", 5)
+        h2.set_value_measure("MeasureDuration", 180)
+        h2.run_fetch("[]")  # Stage 1 ("Drake, 21 Savage") misses -> queues "Drake"
+        self.assertEqual(h2.read_broadcast()["status"], "fetching")
+        h2.update()
+        h2.update()
+        h2.set_fetch_result(
+            '[{"id":7,"instrumental":false,"syncedLyrics":"[00:00.00]Collab hit",'
+            '"plainLyrics":"","duration":180}]'
+        )
+        h2.update()
+        self.assertEqual(h2.read_broadcast()["current"], "Collab hit")
+
+
 if __name__ == "__main__":
     unittest.main()

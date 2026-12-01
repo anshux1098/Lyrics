@@ -25,3 +25,14 @@ Lyrics/@Resources/lyrics/*.lrc
 
 # Local SDD working artifacts (briefs, reports, review diffs)
 .superpowers/
+
+# Rust build artifacts, local previews, and upstream Rune checkout
+minimal-lyrics-rune/target/
+minimal-lyrics-rune/preview_*.png
+rune/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+

@@ -16,10 +16,41 @@
     font-family: 'Segoe UI', -apple-system, sans-serif;
   }
 
+  body.obs-transparent {
+    background: transparent !important;
+  }
+
+  body.obs-transparent .status-line {
+    display: none;
+  }
+
+  body.theme-light {
+    background: #f5f5f7;
+  }
+
+  body.theme-light .prev-line,
+  body.theme-light .next-line {
+    color: rgba(20, 20, 20, 0.45);
+  }
+
+  body.theme-light .current-line {
+    color: #141414;
+    text-shadow: 0 2px 16px rgba(255, 255, 255, 0.65);
+  }
+
   .lyrics-container {
     text-align: center;
     max-width: 80vw;
     user-select: none;
+  }
+
+  body.align-left {
+    justify-content: flex-start;
+    padding-left: 5vw;
+  }
+
+  body.align-left .lyrics-container {
+    text-align: left;
   }
 
   .prev-line {
@@ -74,6 +105,39 @@
 <script src="config.js"></script>
 <script src="connection.js"></script>
 <script>
+  (function applyQueryModes() {
+    var params = new URLSearchParams(window.location.search || '');
+    if (params.get('obs') === '1' || params.get('transparent') === '1') {
+      document.body.classList.add('obs-transparent');
+    }
+    if (params.get('theme') === 'light') {
+      document.body.classList.add('theme-light');
+    }
+    if (params.get('align') === 'left') {
+      document.body.classList.add('align-left');
+    }
+  })();
+
+  window.wallpaperPropertyListener = {
+    applyUserProperties: function (properties) {
+      if (properties.transparent && properties.transparent.value) {
+        document.body.classList.add('obs-transparent');
+      } else if (properties.transparent) {
+        document.body.classList.remove('obs-transparent');
+      }
+      if (properties.lighttheme && properties.lighttheme.value) {
+        document.body.classList.add('theme-light');
+      } else if (properties.lighttheme) {
+        document.body.classList.remove('theme-light');
+      }
+      if (properties.leftalign && properties.leftalign.value) {
+        document.body.classList.add('align-left');
+      } else if (properties.leftalign) {
+        document.body.classList.remove('align-left');
+      }
+    }
+  };
+
   const prevEl = document.getElementById('prev');
   const currentEl = document.getElementById('current');
   const nextEl = document.getElementById('next');
