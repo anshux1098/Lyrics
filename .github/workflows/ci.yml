@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main, batch-1-foundation]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-lua-tests:
+    name: Python & Lua Engine Tests (141 tests)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: "x64"
+          cache: "pip"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m unittest discover -s tests -v
+
+  renderer-js-tests:
+    name: Renderer JS Syntax & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --check renderer/connection.js
+      - run: node --test tests/js/connection.test.js
+
+  rust-desktop-tests:
+    name: Rust Rune Desktop App Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone Rune dependency and apply desktop-pinning patch
+        shell: pwsh
+        run: |
+          git clone https://github.com/anomalyco/rune.git rune
+          git -C rune checkout 353829be7e704f6df380a6159103a0918a080690
+          git -C rune apply ../minimal-lyrics-rune/patches/rune-always-on-bottom.patch
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: minimal-lyrics-rune
+      - name: Run cargo test --release
+        working-directory: minimal-lyrics-rune
+        run: cargo test --release

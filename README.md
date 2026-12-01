@@ -1,91 +1,103 @@
+<div align="center">
+
 # MinimalLyrics & LyricSh
 
-A multi-platform synchronized lyrics suite for desktop wallpapers, overlays, OBS streams, Wallpaper Engine, and Raspberry Pi wall projectors.
+**Apple-Music-grade synchronized desktop lyrics for Windows — native Rust GPU widget, Rainmeter skin, standalone Python app, OBS overlay & Raspberry Pi wall projector.**
 
-Works with **Apple Music**, **Spotify**, **YouTube / browsers**, and any Windows media player—with **zero manual setup** via native Windows GSMTC or **Rainmeter (`WebNowPlaying`)**.
+[![CI](https://github.com/anshux1098/Lyrics/actions/workflows/ci.yml/badge.svg)](https://github.com/anshux1098/Lyrics/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/anshux1098/Lyrics?label=Release&color=e11d48)](https://github.com/anshux1098/Lyrics/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Pi-0078D6.svg)](#choose-your-setup)
+[![Built With](https://img.shields.io/badge/Rust-D3D12%20%2B%20WinRT-orange.svg)](minimal-lyrics-rune/)
 
-```
-Media Player (Apple Music / Spotify / Chrome / Edge)
-  ├──► minimal-lyrics-rune (Native Rust GPU Desktop Wallpaper Widget — zero dependencies)
-  ├──► lyricsh_standalone.py (Rainmeter-free Python Overlay / Terminal TUI / Headless Daemon)
-  └──► Rainmeter MinimalLyrics Skin (Lua 40fps HUD)
-           └──► %LOCALAPPDATA%\Temp\lyricsh_broadcast.json
-                   ├──► websocket_bridge.py ──► renderer/display.html (Browser / OBS / Wallpaper Engine)
-                   └──► udp_broadcaster.py  ──► pi_receiver.py (Raspberry Pi Wall Projector)
+[Download Latest `.exe`](https://github.com/anshux1098/Lyrics/releases/latest) · [Features](#visual-showcase) · [Architecture](#architecture) · [Build from Source](#1-native-rust-gpu-app-minimal-lyrics-rune) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+---
+
+## Visual Showcase
+
+| Frosted Glass (Devanagari & Hindi) | Studio Card (Ghazal + Progress) |
+| :---: | :---: |
+| ![Frosted Glass Mode — Hindi Devanagari whole-word highlight](docs/images/frosted-glass.png) | ![Studio Card Mode — Jagjit Singh Ghazal with progress bar](docs/images/studio-card.png) |
+
+| Light Wallpaper Theme (Punjabi) |
+| :---: |
+| ![Light Wallpaper Mode — Diljit Dosanjh](docs/images/light-wallpaper.png) |
+
+> Every screenshot above is rendered directly at **2× HiDPI** via the native Direct3D 12 GPU renderer (`minimal-lyrics-rune`), featuring whole-word smoothstep luminance highlighting, multi-line `.max_lines(2)` wrapping, and an auto-hiding hover toolbar.
+
+---
+
+## Architecture
+
+Works out-of-the-box with **Apple Music**, **Spotify**, **YouTube / Chrome / Edge**, and any Windows GSMTC-compatible media player.
+
+```text
+Media Player (Apple Music / Spotify / Browser)
+  ├──► minimal-lyrics-rune      (Native Rust D3D12 GPU + WinRT GSMTC — zero external deps)
+  ├──► lyricsh_standalone.py    (Rainmeter-free Python Overlay / Terminal TUI / Daemon)
+  └──► Rainmeter MinimalLyrics  (Lua 40fps Engine)
+           └──► %LOCALAPPDATA%\Temp\lyricsh_broadcast.json  (Atomic schema v1)
+                   ├──► websocket_bridge.py ──► renderer/display.html  (Browser / OBS / Wallpaper Engine)
+                   └──► udp_broadcaster.py  ──► pi_receiver.py         (Raspberry Pi Projector)
 ```
 
 ---
 
 ## Choose Your Setup
 
-| Component | Best For | Dependencies | Key Highlights |
+| Mode | Best For | Runtime Dependencies | Highlights |
 | :--- | :--- | :--- | :--- |
-| **[Native Rust GPU App](minimal-lyrics-rune/)** | Everyday desktop use | None (standalone `.exe`) | Apple-Music-style whole-word glow & vertical spring glide, pinned behind apps on wallpaper (`HWND_BOTTOM`), click-through gaming lock, tray menu, 7-line drawer |
-| **[Rainmeter Skin](MinimalLyrics/)** | Existing Rainmeter users | Rainmeter + WebNowPlaying | 40fps cubic fade, karaoke inline highlight, click-to-seek, scroll-wheel offset saving |
-| **[Standalone Python](lyricsh_standalone.py)** | Rainmeter-free GUI, TUI, or headless publisher | Python 3.13+ | Desktop overlay, terminal karaoke (`--tui`), headless broadcast daemon (`--headless`), `.exe` packager (`build_exe.py`) |
-| **[Web / OBS / Wallpaper Engine](renderer/)** | Streams, browsers, Wallpaper Engine | Python WebSocket bridge | Auto-reconnect, `?obs=1` transparent background, `?theme=light`, `?align=left`, `project.json` |
-| **[Raspberry Pi Projector](pi_receiver.py)** | Wall lyric projection | Python on PC + Pi | UDP broadcast + 2 s heartbeats + 6 s stale-detection recovery |
+| **[Native Rust GPU App](minimal-lyrics-rune/)** | Everyday Windows desktop use | **None** (`MinimalLyrics-Rune-win64.exe`) | Desktop-pinned (`HWND_BOTTOM`), Apple-Music word glow & spring glide, 3 look modes, gaming click-through lock, 7-line seek drawer |
+| **[Rainmeter Skin](MinimalLyrics/)** | Existing Rainmeter setups | Rainmeter + WebNowPlaying | 40fps cubic fade, inline karaoke highlight, click-to-seek, scroll-wheel offset persistence |
+| **[Standalone Python](lyricsh_standalone.py)** | Rainmeter-free GUI, CLI, or daemon | Python 3.13+ | Desktop overlay, terminal karaoke (`--tui`), headless daemon (`--headless`), `.exe` builder (`build_exe.py`) |
+| **[Web / OBS / Wallpaper Engine](renderer/)** | Streams & live wallpapers | Python WebSocket bridge | Transparent `?obs=1`, `?theme=light`, `?align=left`, exponential backoff reconnect, `project.json` |
+| **[Raspberry Pi Projector](pi_receiver.py)** | Wall / room lyric projection | Python on PC + Pi | UDP broadcast, 2 s heartbeat recovery, 6 s stale-payload protection |
 
 ---
 
-## Core Lyric Engine (`LyricResolver` + Multi-Provider Waterfall)
+## Core Lyric Engine (`LyricResolver` + Waterfall)
 
-Both the Lua engine, Python standalone (`lyricsh_normalizer.py`), and Rust binary (`minimal-lyrics-rune/src/resolver.rs`) implement the same 4-stage metadata resolver and 3-provider fetcher:
+Shared across Rust (`minimal-lyrics-rune/src/resolver.rs`), Python (`lyricsh_normalizer.py`), and Lua (`MinimalLyrics/@Resources/Scripts/Lyrics.lua`):
 
-1. **4-Stage `LyricResolver` Metadata Normalizer**
-   - Cleans Apple Music's `"Artist — Album"` strings, YouTube `"- Topic"` / `"VEVO"` / `"Official"` channels, and pipe/bracket video noise (`(Official Audio)`, `[Full Song]`, `4K`, etc.).
-   - Preserves song-specific tags (`(Remix)`, `(Live)`, `(Acoustic)`, `(Slowed + Reverb)`, `(Unplugged)`, `(Reprise)`) first, falling back to stripped core titles and primary artist extraction (`&`, `,`, `/`, `x`, `feat.`, `with`).
-   - Built-in label detection and normalization for Western, **Hindi**, **Punjabi**, **Bollywood** (`(From "Movie")`), and **Ghazal** tracks.
-   - Preserves real leading parenthesized titles such as `(Don't Fear) The Reaper`.
-2. **3-Provider Synced Lyrics Waterfall**
-   - **LRCLIB** (with Enhanced LRC `<mm:ss.xx>` word timing & `[offset:ms]` support) → **Musixmatch** (tokenized + rate-limited) → **NetEase Cloud Music**.
-   - Automatic `[offset:...]` LRC persistence when you nudge sync timing, intro/instrumental break indicators (`♪ • • •`), and `+1.35s` predictive line lead so transitions feel responsive.
+- **4-Stage Metadata Normalization**
+  - Parses Apple Music `"Artist — Album"` strings, strips YouTube `"- Topic"` / `"VEVO"` / `"Official"` channel noise and video/audio brackets (`(Official Audio)`, `[Full Song]`, `4K`), while keeping meaningful version tags (`Remix`, `Live`, `Acoustic`, `Unplugged`, `Slowed`, `Reprise`) on first pass.
+  - Falls back cleanly across primary artist extraction (`&`, `,`, `/`, `x`, `feat.`, `with`) and embedded `"Artist - Title"` parsing for label channels.
+  - Tuned for **Western, Hindi, Punjabi, Bollywood (`(From "...")`), and Ghazal** catalogs while preserving parenthesized titles like `(Don't Fear) The Reaper`.
+- **3-Provider Synced Waterfall:** **LRCLIB** (with Enhanced LRC `<mm:ss.xx>` word timestamps) → **Musixmatch** (rate-limited token pool) → **NetEase Cloud Music**.
+- **Predictive Sync & Persistence:** `+1.35s` responsive lead, animated instrumental/intro markers (`♪ • • •`), and automatic `[offset:ms]` persistence inside cached `.lrc` files.
 
 ---
 
-## 1. Native Rust GPU Desktop App (`minimal-lyrics-rune`)
+## 1. Native Rust GPU App (`minimal-lyrics-rune`)
 
-Built on [Rune](https://github.com/anomalyco/rune) with native WinRT GSMTC (`windows::Media::Control`)—eliminating Python and PowerShell child processes.
-
-### Features
-- **Desktop Wallpaper Layer (`HWND_BOTTOM`):** Pinned behind open applications by default so it sits on your wallpaper rather than floating over browsers/games (toggleable to Always-on-Top via `A` or tray).
-- **Apple-Music-Style Smooth Motion:** Whole-word opacity/luminance interpolation (no harsh mid-word cuts), critically-damped springs (`Spring::new(0.42, 0.0)`), multi-line wrapping (`.max_lines(2)`), and DWM display-rate updates.
-- **Auto-Hide When Idle & Clean Toolbar:** Completely invisible when nothing is playing/paused; control pills (`-0.25s`, `+0.00s`, `+0.25s`, `7L/3L`, `Dark/Light`, `Look Mode`, `Lock`) fade in only on hover.
-- **3 Visual Modes:** `Minimal` (text only on wallpaper), `Frosted Glass` (translucent card, `--gpu-blur` enables real-time D3D12 backdrop blur), and `Studio Card` (high-contrast card + progress bar).
-- **Expandable 7-Line Drawer (`E` or Double-Click):** Click any lyric line to seek directly via Windows GSMTC.
-- **Single-Instance & Gaming Lock (`Ctrl+Shift+L`):** Prevents duplicate windows and lets mouse clicks pass straight through while gaming or working.
-
-### Running & Building from Source
+### Quick Install (Pre-Built Binary)
+1. Download **`MinimalLyrics-Rune-win64.exe`** from **[GitHub Releases](https://github.com/anshux1098/Lyrics/releases/latest)** *(verify with `SHA256SUMS.txt` if desired)*.
+2. Double-click to run — it automatically docks behind application windows on your desktop wallpaper and stays hidden whenever nothing is playing.
 
 ```powershell
-# Run the compiled release binary (after building from source below)
-Start-Process ".\minimal-lyrics-rune\target\release\minimal-lyrics-rune.exe"
+# Standard low-RAM glass mode
+Start-Process ".\MinimalLyrics-Rune-win64.exe"
 
-# Enable real-time GPU backdrop blur
-Start-Process ".\minimal-lyrics-rune\target\release\minimal-lyrics-rune.exe" -ArgumentList "--gpu-blur"
+# Enable real-time Direct3D 12 backdrop blur
+Start-Process ".\MinimalLyrics-Rune-win64.exe" -ArgumentList "--gpu-blur"
 ```
 
-To build `minimal-lyrics-rune` from source:
-
-```powershell
-# 1. Clone Rune alongside minimal-lyrics-rune/
-git clone https://github.com/anomalyco/rune.git rune
-
-# 2. Apply the Windows AlwaysOnBottom (HWND_BOTTOM) desktop-pinning patch
-git -C rune apply ..\minimal-lyrics-rune\patches\rune-always-on-bottom.patch
-
-# 3. Build and test release binary
-cd minimal-lyrics-rune
-cargo test --release
-cargo build --release
-```
+### Why It Feels Like Apple Music
+- **Desktop-Only Z-Order (`HWND_BOTTOM`):** Sits cleanly on your wallpaper behind Chrome, VS Code, Apple Music, and games by default (press **`A`** or use the System Tray menu to toggle Always-on-Top).
+- **Whole-Word Smoothstep Sweep:** Uses layout-invariant color `Span`s so words illuminate cleanly without chopping mid-word or shifting kerning.
+- **Critically-Damped Springs (`Spring::new(0.42, 0.0)`):** Pairs vertical glide + opacity transitions with DWM display-rate updates.
+- **Auto-Hide Idle & Single-Instance Lock:** Completely transparent when stopped/paused, rejects placeholder metadata (`0`, `Not Playing`), and enforces one process via `rune::single_instance`.
 
 ### Keyboard Shortcuts & Tray Controls
 
 | Input | Action |
 | :--- | :--- |
-| **Drag card** | Reposition widget (saved automatically to `%LOCALAPPDATA%\Temp\lyricsh_rune_settings.json`) |
-| **`Ctrl + Shift + L`** / Tray left-click | Toggle **Click-Through Lock** |
+| **Drag card** | Reposition widget (persisted to `%LOCALAPPDATA%\Temp\lyricsh_rune_settings.json`) |
+| **Hover card** | Fade in control pills (auto-hides on mouse leave) |
+| **`Ctrl + Shift + L`** / Tray click | Toggle **Click-Through Gaming Lock** |
 | **Double-click active line** / **`E`** | Toggle **Compact (3-Line)** ↔ **Expanded (7-Line Click-to-Seek)** |
 | **`A`** / Tray menu | Toggle **Desktop Wallpaper (`HWND_BOTTOM`)** ↔ **Always on Top** |
 | **`M`** / Tray menu | Cycle look mode (`Minimal` → `Frosted Glass` → `Studio Card`) |
@@ -93,133 +105,115 @@ cargo build --release
 | **`G`** | Toggle GPU backdrop blur (`--gpu-blur`) |
 | **`H`** | Pin / unpin hover toolbar |
 | **`[` / `]` / `0`** | Nudge sync offset `-0.25s` / `+0.25s` / reset (`0.00s`) |
-| **`R`** / Tray menu | Clear cache & re-fetch lyrics for current track |
+| **`R`** / Tray menu | Clear cache & re-fetch lyrics |
+
+### Build from Source
+
+```powershell
+# 1. Clone this repository
+git clone https://github.com/anshux1098/Lyrics.git
+cd Lyrics
+
+# 2. Clone upstream Rune (pinned revision) & apply Windows desktop-pinning patch
+git clone https://github.com/anomalyco/rune.git rune
+git -C rune checkout 353829be7e704f6df380a6159103a0918a080690
+git -C rune apply ../minimal-lyrics-rune/patches/rune-always-on-bottom.patch
+
+# 3. Test & compile lean release binary
+cd minimal-lyrics-rune
+cargo test --release
+cargo build --release
+```
 
 ---
 
 ## 2. Rainmeter Skin (`MinimalLyrics`)
 
-### Quick Setup & Deployment
-1. Install [Rainmeter](https://www.rainmeter.net/) and the [WebNowPlaying](https://github.com/keifufu/WebNowPlaying-Redux) plugin.
-2. Copy `MinimalLyrics/` into `%USERPROFILE%\Documents\Rainmeter\Skins\MinimalLyrics`.
-3. Refresh Rainmeter and load `MinimalLyrics\Lyrics.ini`.
+1. Install [Rainmeter](https://www.rainmeter.net/) and [WebNowPlaying](https://github.com/keifufu/WebNowPlaying-Redux).
+2. Download `MinimalLyrics-Rainmeter-Skin.zip` from **[Releases](https://github.com/anshux1098/Lyrics/releases/latest)** (or copy `MinimalLyrics/`) to `%USERPROFILE%\Documents\Rainmeter\Skins\MinimalLyrics`.
+3. Right-click Rainmeter → **Refresh all** → load `MinimalLyrics\Lyrics.ini`.
 
-> **Important encoding rule:** `MinimalLyrics\@Resources\Scripts\Lyrics.lua` **must remain UTF-16 LE with BOM (`FF FE`)** for Rainmeter. Copy it cleanly with `Copy-Item` (never re-save it as UTF-8). Verified automatically by `tests/test_encoding.py`.
-
-```powershell
-# Verify UTF-16 LE BOM after copying:
-$b = [IO.File]::ReadAllBytes("$env:USERPROFILE\Documents\Rainmeter\Skins\MinimalLyrics\@Resources\Scripts\Lyrics.lua")
-'{0:X2} {1:X2}' -f $b[0], $b[1]   # Expected: FF FE
-```
-
-### Skin Controls
-- **Scroll Up / Down:** Nudge sync offset (`+0.25s` / `-0.25s`) & save `[offset:ms]` into the cached `.lrc` file.
-- **Middle-Click:** Reset offset to `0.00s`.
-- **Click Prev / Next Line:** Seek directly to previous / next lyric line.
-- **Right-Click Context Menu:** Re-fetch lyrics, Reset offset, Toggle Light/Dark ink theme, Toggle Auto-Hide When Stopped (`HideWhenStopped=1` by default), Open cached lyrics folder.
+> **Encoding requirement:** `MinimalLyrics/@Resources/Scripts/Lyrics.lua` must stay **UTF-16 LE with BOM (`FF FE`)**. Copy it via `Copy-Item`; never re-save it in UTF-8. Verify with `tests/test_encoding.py`.
 
 ---
 
-## 3. Standalone Python Engine (`lyricsh_standalone.py`)
-
-Runs the full resolver, 3-provider fetcher, WinRT GSMTC reader, and atomic `lyricsh_broadcast.json` publisher **without Rainmeter**:
+## 3. Standalone Python, Bridges & Renderers
 
 ```powershell
-# Create x64 Python 3.13 environment
+# Setup x64 Python 3.13 environment (required for lupa==2.8 wheel on Windows)
 py -3.13 -m venv .venv
 .venv\Scripts\pip install -r requirements-dev.txt
 
-# 1. Transparent Desktop Overlay (default)
-.venv\Scripts\python.exe lyricsh_standalone.py
+# Standalone desktop overlay / terminal TUI / headless publisher
+.venv\Scripts\python.exe lyricsh_standalone.py            # Desktop overlay
+.venv\Scripts\python.exe lyricsh_standalone.py --tui      # Terminal karaoke TUI
+.venv\Scripts\python.exe lyricsh_standalone.py --headless # Background JSON broadcaster
+.venv\Scripts\python.exe build_exe.py                     # Build single-file dist\MinimalLyrics.exe
 
-# 2. Terminal Live Karaoke TUI
-.venv\Scripts\python.exe lyricsh_standalone.py --tui
-
-# 3. Headless Daemon (for OBS / Browser / Raspberry Pi)
-.venv\Scripts\python.exe lyricsh_standalone.py --headless
-
-# Package into a single-file dist\MinimalLyrics.exe via PyInstaller
-.venv\Scripts\python.exe build_exe.py
+# Browser / OBS / Wallpaper Engine renderer
+.venv\Scripts\python.exe websocket_bridge.py              # Starts ws://127.0.0.1:5006
+# Open renderer/display.html (supports ?obs=1, ?theme=light, ?align=left, ?ws=ws://<ip>:5006)
 ```
+
+<details>
+<summary><strong>Configuration Reference (Environment Variables & CLI Flags)</strong></summary>
+
+See [`docs/broadcast-protocol.md`](docs/broadcast-protocol.md) for the `schema_version: 1` contract.
+
+| Component | Env Variable | CLI Flag | Default | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| WebSocket Bridge | `LYRICSH_WS_HOST` | `--host` | `127.0.0.1` | Bind address (`0.0.0.0` for LAN) |
+| WebSocket Bridge | `LYRICSH_WS_PORT` | `--port` | `5006` | TCP port |
+| UDP Broadcaster | `LYRICSH_UDP_HOST` | `--host` | `255.255.255.255` | Destination IP |
+| Pi Receiver | `LYRICSH_UDP_HOST` | `--host` | `0.0.0.0` | Listen interface |
+| UDP / Pi | `LYRICSH_UDP_PORT` | `--port` | `5005` | UDP port |
+| Shared | `LYRICSH_BROADCAST_FILE` | `--file` | `%LOCALAPPDATA%\Temp\lyricsh_broadcast.json` | Atomic JSON path |
+| Shared | `LYRICSH_STALE_AFTER` | `--stale-after` | `6.0` | Stale timeout (seconds) |
+
+</details>
 
 ---
 
-## 4. Browser, OBS, Wallpaper Engine & Wall Projector
+## Automated Verification & CI
 
-Run either Rainmeter or `lyricsh_standalone.py --headless` alongside `websocket_bridge.py` (or `udp_broadcaster.py` for the Pi):
-
-```powershell
-.venv\Scripts\python.exe websocket_bridge.py
-```
-
-Then open [renderer/display.html](renderer/display.html) (`ws://127.0.0.1:5006` by default):
-
-- **Fullscreen Wall / Projector:** `renderer/display.html` (press `F11`)
-- **OBS Browser Source (transparent, no status bar):** `display.html?obs=1`
-- **Light Wallpaper / Left-Aligned Overlay:** `display.html?obs=1&theme=light&align=left`
-- **Remote / LAN Screen:** `display.html?ws=ws://<pc-ip>:5006` (run bridge with `--host 0.0.0.0`)
-- **Wallpaper Engine:** Import `renderer/project.json` directly into Wallpaper Engine.
-
-### Configuration Tables
-
-See [`docs/broadcast-protocol.md`](docs/broadcast-protocol.md) for the full JSON schema (`schema_version: 1`).
-
-#### WebSocket Bridge (`websocket_bridge.py`)
-
-| Env | Flag | Default | Purpose |
-| :--- | :--- | :--- | :--- |
-| `LYRICSH_WS_HOST` | `--host` | `127.0.0.1` | Bind interface (`0.0.0.0` for LAN) |
-| `LYRICSH_WS_PORT` | `--port` | `5006` | WebSocket port |
-| `LYRICSH_BROADCAST_FILE` | `--file` / `--broadcast-file` | `%LOCALAPPDATA%\Temp\lyricsh_broadcast.json` | Source JSON file |
-| `LYRICSH_STALE_AFTER` | `--stale-after` | `6.0` | Stale threshold (s) |
-| `LYRICSH_POLL_INTERVAL` | `--poll` / `--poll-interval` | `0.1` | Poll interval (s) |
-| — | `--heartbeat` | `2.0` | Heartbeat interval (s) |
-
-#### UDP Broadcaster & Pi Receiver (`udp_broadcaster.py` / `pi_receiver.py`)
-
-| Env | Flag | Default (Broadcaster / Pi) | Purpose |
-| :--- | :--- | :--- | :--- |
-| `LYRICSH_UDP_HOST` | `--host` | `255.255.255.255` / `0.0.0.0` | Destination / bind IP |
-| `LYRICSH_UDP_PORT` | `--port` | `5005` | UDP port |
-| `LYRICSH_STALE_AFTER` | `--stale-after` | `6.0` | Stale threshold (s) |
-
----
-
-## Development & Test Suites
-
-All automated tests cover Lua encoding/publishing (`lupa`), metadata normalization, protocol validation, bridges, JavaScript reconnection, and Rust UI/GSMTC/animation logic:
+Continuous Integration ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push and pull request across 3 test suites (**163 total checks**):
 
 ```powershell
-# Python suite (141 tests: Lua engine, normalizer, standalone, state, bridges, Pi receiver)
+# 1. Python & Lua Engine (141 tests via unittest + lupa)
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 
-# Renderer JS syntax & unit suite (17 tests)
+# 2. Renderer JavaScript (17 unit tests + syntax validation)
 node --check renderer/connection.js
 node --test tests/js/connection.test.js
 
-# Rust GPU app release tests (5 tests)
-cd minimal-lyrics-rune
-cargo test --release
+# 3. Rust GPU App (5 release tests)
+cd minimal-lyrics-rune && cargo test --release
 ```
-
-> **Note:** On Windows ARM64 machines, use an **x64 Python 3.13** interpreter for `.venv` so the `lupa==2.8` wheel installs cleanly.
 
 ---
 
-## Repository Layout
+## Project Structure
 
 ```text
-lyricsh/
-├── MinimalLyrics/                 # Rainmeter skin (Lyrics.ini, UTF-16LE Lyrics.lua, cache)
-├── minimal-lyrics-rune/           # Native Rust GPU desktop app (src/main.rs, gsmtc.rs, resolver.rs, patches/)
-├── renderer/                      # HTML/JS display for Browser, OBS, & Wallpaper Engine
-├── docs/                          # Broadcast protocol spec & architecture reports
-├── tests/                         # Python (unittest + lupa) & Node.js tests
-├── lyricsh_normalizer.py          # Shared 4-stage metadata normalizer
-├── lyricsh_standalone.py          # Rainmeter-free GUI overlay, terminal TUI, headless daemon
-├── lyricsh_state.py               # Shared broadcast payload schema & freshness validator
-├── websocket_bridge.py            # Async WebSocket bridge
-├── udp_broadcaster.py             # PC-to-Pi UDP broadcaster
-├── pi_receiver.py                 # Raspberry Pi UDP receiver display
-└── build_exe.py                   # PyInstaller one-file executable packager
+├── .github/
+│   ├── workflows/          # ci.yml (multi-runtime tests) & release.yml (Windows x64 builds)
+│   ├── ISSUE_TEMPLATE/     # Structured bug & feature forms
+│   └── PULL_REQUEST_TEMPLATE.md
+├── MinimalLyrics/          # Rainmeter skin (Lyrics.ini, UTF-16LE Lyrics.lua, cached .lrc fixture)
+├── minimal-lyrics-rune/    # Native Rust D3D12 + WinRT GSMTC app (src/, Cargo.*, patches/)
+├── renderer/               # Browser / OBS / Wallpaper Engine frontend (display.html, project.json)
+├── docs/
+│   ├── images/             # High-DPI showcase screenshots
+│   ├── broadcast-protocol.md
+│   └── batch-1-report.md
+├── tests/                  # 141 Python/Lua tests + 17 Node.js tests
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+└── LICENSE                 # MIT License
 ```
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

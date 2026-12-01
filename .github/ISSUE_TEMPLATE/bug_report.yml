@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a bug in MinimalLyrics (Rust GPU app, Rainmeter skin, standalone Python, or renderer)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Native Rust GPU App (minimal-lyrics-rune)
+        - Rainmeter Skin (MinimalLyrics)
+        - Standalone Python (lyricsh_standalone.py)
+        - Browser / OBS / Wallpaper Engine Renderer
+        - Raspberry Pi / UDP Broadcaster
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Play track "..." on Apple Music / Spotify / Browser
+        2. Launch MinimalLyrics...
+        3. Observe...
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Windows 11 24H2, Apple Music / Spotify / Chrome, Rainmeter 4.5"
